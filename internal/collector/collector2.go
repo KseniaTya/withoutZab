@@ -2,8 +2,10 @@ package collector
 
 import (
 	"bufio"
+	"context"
 	"fmt"
-
+	"time"
+	//"encoding/json"
 	//"time"
 
 	//	"fmt"
@@ -18,6 +20,90 @@ const maxPercent = 100.0
 var logger *slog.Logger
 
 type Core map[string]any // набор произвольных значений = map[string]interface{}
+
+// ------------------------------------
+
+// Collector отвечает за сбор системных метрик
+type Collector struct {
+	logger *slog.Logger
+}
+
+// New создает новый экземпляр сборщика метрик
+func New(logger *slog.Logger) *Collector {
+	return &Collector{
+		logger: logger,
+	}
+}
+
+// Collect собирает все системные метрики
+func (c *Collector) Collect(ctx context.Context, prev, cur []CPUCoreUsage) (MetricSet, error) {
+	c.logger.Debug("Starting metrics collection")
+
+	metrics := &MetricSet{
+		Timestamp: time.Now(),
+	}
+
+	// Используем каналы для параллельного сбора метрик
+	type result struct {
+		name string
+		err  error
+	}
+
+	results := make(chan result, 2)
+
+	// Собираем CPU метрики
+	go func() {
+		cpuMetrics := GetCPU(prev, cur)
+		metricsCPU := CPUMetrics{}
+		metricsCPU.UsagePercent = cpuMetrics
+		metrics.CPU = metricsCPU
+		results <- result{name: "CPU", err: nil}
+	}()
+
+	// Собираем метрики памяти
+	go func() {
+
+		total, used, free, avail, per := GetMemUsage()
+		metricsMem := MemoryMetrics{}
+		metricsMem.TotalBytes = total
+		metricsMem.UsedBytes = used
+		metricsMem.FreeBytes = free
+		metricsMem.AvailableBytes = avail
+		metricsMem.UsagePercent = per
+
+		metrics.Memory = metricsMem
+
+		results <- result{name: "Memory", err: nil}
+	}()
+
+	// Ждем завершения всех горутин
+	var errors []string
+	for i := 0; i < 2; i++ {
+		select {
+		case res := <-results:
+			if res.err != nil {
+				errors = append(errors, fmt.Sprintf("%s: %v", res.name, res.err))
+				c.logger.Warn("Failed to collect metrics",
+					slog.String("component", res.name))
+				//slog.Error("Error:", res.err))
+			}
+		case <-ctx.Done():
+			return *metrics, ctx.Err() // nil, ctx.Err()
+		}
+	}
+
+	if len(errors) == 2 {
+		return *metrics, fmt.Errorf("failed to collect all metrics: %v", errors) //nil, fmt.Errorf("failed to collect all metrics: %v", errors)
+	}
+
+	c.logger.Debug("Metrics collection completed",
+		slog.Int("errors", len(errors)),
+		slog.Time("timestamp", metrics.Timestamp))
+
+	return *metrics, nil
+}
+
+// ---------------------------
 
 type CPU struct {
 	NumCores int
@@ -43,19 +129,30 @@ type CPUCoreUsage struct {
 	SoftIRQTime uint64
 }
 
-func GetCPU(prev, cur []CPUCoreUsage) *CPU {
+func GetCPU(prev, cur []CPUCoreUsage) float64 { //*CPU {
 	c, num := ModelFreq()
 	c1 := CPUUse(prev, cur)
+	fmt.Println("Number of cores:", num)
+	a := c1[0].Usage
+
 	cpu := CPU{}
-	for i, core := range c {
-		if core.CoreID == c1[i].CoreID {
-			c1[i].ModelName = core.ModelName
-			c1[i].Freq = core.Freq
+	for i, core := range c1 {
+		//fmt.Println(core)
+		//fmt.Println(c[i])
+		if core.CoreID == "cpu" {
+			fmt.Println("Total CPU usage", "(", core.CoreID, "):", core.Usage)
+			a = core.Usage
+		} else {
+			fmt.Println("Frequency for", core.CoreID, c[i-1].Freq)
+			fmt.Println("CPU usage for", core.CoreID, ":", core.Usage)
 		}
 	}
 	cpu.NumCores = num
 	cpu.CoresUsage = c1
-	return &cpu
+
+	//fmt.Println(cpu.NumCores)
+	//return &cpu
+	return a
 }
 
 func ModelFreq() ([]CoreCPU, int) {
@@ -84,6 +181,7 @@ func ModelFreq() ([]CoreCPU, int) {
 		parts := strings.SplitN(line, ":", 2) // возвращает срезы подстрок между ":" (разделённая на 2 части)
 		if len(parts) == 2 {
 			key := strings.TrimSpace(parts[0])
+			//fmt.Println(key, parts[1])
 			if key == "core id" {
 				core.CoreID = strings.TrimSpace(parts[1])
 			} else if key == "model name" {
@@ -258,4 +356,34 @@ func MemUsage() {
 
 	fmt.Println("Swap total memory:", mem["SwapTotal"], "kByte")
 	fmt.Println("Swap free memory:", mem["SwapFree"], "kByte")
+}
+
+func GetMemUsage() (total, used, free, available uint64, percent float64) {
+	file, err := os.Open("/proc/meminfo")
+	if err != nil {
+		logger.Error(err.Error())
+	}
+	defer file.Close()
+
+	scanner := bufio.NewScanner(file) // построчное чтение
+	mem := map[string]uint64{}
+	for scanner.Scan() {
+		line := scanner.Text()                // читаем каждую строку
+		parts := strings.SplitN(line, ":", 2) // возвращает срезы подстрок между ":" (разделённая на 2 части)
+		if len(parts) == 2 {
+			key := strings.TrimSpace(parts[0])
+			a := strings.TrimSpace(parts[1])
+			a = strings.Replace(a, "kB", "", -1)
+			a = strings.TrimSpace(a)
+			b, _ := strconv.ParseUint(a, 10, 64)
+			mem[key] = b
+		}
+	}
+	total = mem["MemTotal"]
+	free = mem["MemFree"]
+	percent = float64(mem["MemFree"]) / float64(mem["MemTotal"])
+	available = mem["MemAvailable"]
+	used = mem["MemTotal"] - mem["MemFree"]
+
+	return total, used, free, available, percent
 }

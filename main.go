@@ -1,34 +1,117 @@
 package main
 
 import (
-	"fmt"
+	"context"
+	//	"fmt"
 	"log/slog"
-	"time"
+	//	"time"
 	"withoutZab/internal/collector"
+	"withoutZab/internal/zabbix1"
 )
-
-var logger *slog.Logger
 
 func main() {
 	var prev []collector.CPUCoreUsage
 	var cur []collector.CPUCoreUsage
-	//go func() {
-	prev = collector.CPUTime()
-	time.Sleep(10 * time.Second)
-	//}()
+
+	// Создание сессии
+	cl := collector.Collector{}
+	logger := slog.Logger{}
+	zabbix1.NewClient("http://zb.iridium-soft.com", "root", "9r3xi7Pp2zkJ", 10, &logger)
+	c := zabbix1.Client{}
+	ctx := context.Context(context.Background())
+	err := c.Initialize(ctx, "Zabbix server")
+	if err != nil {
+		slog.Error(err.Error())
+	}
 	for {
-		collector.MemUsage()
+		prev = collector.CPUTime()
 		cur = collector.CPUTime()
-		fmt.Println("Prev:", prev)
-		fmt.Println("Cur:", cur)
-		cpu := collector.GetCPU(prev, cur)
-		fmt.Println(cpu.CoresUsage)
-		fmt.Println(cpu.NumCores)
-		time.Sleep(10 * time.Second)
-		prev = cur
+		metrics := collector.MetricSet{}
+		metrics, err := cl.Collect(ctx, prev, cur)
+		if err != nil {
+			slog.Error(err.Error())
+		}
+		err = c.SendMetrics(ctx, &metrics)
+		if err != nil {
+			slog.Error(err.Error())
+		}
+		cur = prev
+		prev = collector.CPUTime()
 	}
 
 }
+
+/*
+import (
+	//"flag"
+	"fmt"
+	"log/slog"
+	"time"
+	"withoutZab/internal/collector"
+	"withoutZab/internal/zabbix1"
+)
+
+var logger *slog.Logger
+
+var (
+	//ZabServer = flag.String("zabbix", "", "https://zb.iridium-soft.com/")
+	//HostName  = flag.String("host", "", "Zabbix server")
+	//ZabServer = "zb.iridium-soft.com"
+	ZabServer = "127.0.0.1"
+	HostName  = "Zabbix server"
+	PORT      = 10050
+	ZabHeader = "ZBXD\x01"
+)
+
+func main() {
+	//	var prev []collector.CPUCoreUsage
+	//	var cur []collector.CPUCoreUsage
+	//go func() {
+	//	prev = collector.CPUTime()
+	//	time.Sleep(1 * time.Second)
+	//}()
+
+	//	go collector.MemUsage()
+	//	cur = collector.CPUTime()
+	//	fmt.Println("")
+	//	go collector.GetCPU(prev, cur)
+	//	cpu := collector.GetCPU(prev, cur)
+
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		var prev []collector.CPUCoreUsage
+		var cur []collector.CPUCoreUsage
+		prev = collector.CPUTime()
+		cur = collector.CPUTime()
+		fmt.Println("")
+		go collector.GetCPU(prev, cur)
+		//cpu := collector.GetCPU(prev, cur)
+		times := collector.CPUTime()
+		userT := times[0].UserTime
+
+		select {
+		case <-ticker.C:
+			//usage := cpu.CoresUsage[1].Usage
+			metrics := []zabbix1.Metrics{
+				{
+					Host:  HostName,
+					Key:   "system.cpu.util[,user]",
+					Value: userT,
+				},
+			}
+			err := zabbix1.SendMetrics(ZabServer, metrics)
+			if err != nil {
+				slog.Error(err.Error())
+			}
+
+		}
+		prev = cur
+	}
+}
+
+*/
 
 /*
 	column 0: user – time spent in user mode

@@ -14,9 +14,9 @@ type MetricSet struct {
 // CPUMetrics содержит метрики процессора
 type CPUMetrics struct {
 	UsagePercent float64 `json:"usage_percent"`
-	LoadAvg1     float64 `json:"load_avg_1"`
-	LoadAvg5     float64 `json:"load_avg_5"`
-	LoadAvg15    float64 `json:"load_avg_15"`
+	//LoadAvg1     float64 `json:"load_avg_1"`
+	//LoadAvg5     float64 `json:"load_avg_5"`
+	//LoadAvg15    float64 `json:"load_avg_15"`
 }
 
 // MemoryMetrics содержит метрики памяти
